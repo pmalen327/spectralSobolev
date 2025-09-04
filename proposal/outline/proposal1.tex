@@ -1,0 +1,118 @@
+\documentclass[12pt]{article}
+\usepackage{amsmath, amssymb, amsthm, mathtools}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta}
+\usetikzlibrary{shapes.geometric, arrows, positioning}
+\tikzstyle{startstop} = [rectangle, rounded corners, minimum width=3cm,
+minimum height=1cm,text centered, draw=black, fill=red!30]
+\tikzstyle{process} = [rectangle, minimum width=3cm, minimum height=1cm,
+text centered, draw=black, fill=blue!30]
+\tikzstyle{databox} = [rectangle, minimum width=3cm, minimum height=1cm,
+text centered, draw=black, fill=green!30]
+\tikzstyle{note} = [rectangle, rounded corners, minimum width=3cm,
+minimum height=1cm, text centered, draw=black, fill=yellow!30]
+\tikzstyle{line} = [draw, -latex']
+
+\usepackage{geometry}
+\geometry{margin=1in}
+\usepackage{microtype}
+
+\title{Project 1 Proposal: Geometry-Aware Embeddings with Sobolev Loss}
+\author{Preston}
+\date{\today}
+
+% ---- handy macros ----
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\1}{\mathbf{1}}
+\newcommand{\T}{\mathsf{T}}
+\newcommand{\Frob}{\mathrm{F}}
+\newcommand{\norm}[1]{\left\lVert #1 \right\rVert}
+\newcommand{\ip}[2]{\left\langle #1, #2 \right\rangle}
+\newcommand{\tr}{\mathrm{tr}}
+
+\begin{document}
+\maketitle
+
+\section*{Introduction}
+Embeddings are a fundamental tool in machine learning. Traditional embedding techniques often
+focus on preserving pairwise distances or similarities, but they may neglect the
+underlying geometric structure of the data. This proposal aims to explore geometry-aware
+embeddings using Sobolev loss functions to better capture the intrinsic geometry
+of the data. By incorporating higher-order derivatives into the loss function, we
+can encourage smoothness and continuity in the embedding space, leading to more
+meaningful representations.
+
+\section*{Goal}
+We want to learn low dimensional embeddings that respects the geometry of the data.
+We choose $n$ samples $x_1, \ldots, x_n \in \R^d$ and want to learn embeddings
+$y_1, \ldots, y_n \in \R^s$ where $s < d$.
+\begin{enumerate}
+    \item Construct a graph $G$ on the data points $x_1, \ldots, x_n$ (dataset TBD)
+    using a similarity measure (e.g., k-nearest neighbors, Gaussian kernel).
+    \item Compute the graph Laplacian $L$ of $G$.
+    \item Compute a spectral embedding $F$ using the first $d$ nontrivial eigenvectors
+    of $L$.
+    \item Train a neural network $f_\theta: \R^d \to \R^s$ whose stacked outputs
+    form $\hat{F} \in \R^{n\times d}$. We will start with a simple MLP then go to
+    a GNN if time allows.
+    \item Define a Sobolev loss function and pick a Laplacian
+    $\tilde L\in\{L,L_{\mathrm{sym}},L_{\mathrm{rw}}\}$ and define
+    \[
+    \mathcal{L}_{\mathrm{Sob}}(\theta) \;=\; \| \tilde L (\hat F - F)\|_\Frob^2
+    \;=\; \tr\!\left( (\hat F - F)^\T \tilde L^\T \tilde L \,(\hat F - F)\right).
+    \]
+    where $\lambda$ is a regularization parameter.
+    \item Optimize $\mathcal{L}_{\mathrm{Sob}}(\theta)$ using SGD or Adam.
+    \item Evaluate the quality of the embeddings and compare against a "typical"
+    loss function such as MSE or cross-entropy.
+\end{enumerate}
+
+\begin{tikzpicture}
+  % Nodes
+  \node[startstop] (goal) {Goal:\\ Learn low-dim embeddings\\ that respect data geometry};
+
+  \node[databox, below=of goal] (data) {Data: choose $n$ samples\\ $x_1,\ldots,x_n\in\R^d$; want $y_i\in\R^s$\\ with $s<d$};
+
+  \node[process, below=of data] (graph) {1) Build similarity graph $G$\\ (k-NN, Gaussian kernel, \dots)};
+
+  \node[process, below=of graph] (lap) {2) Compute graph Laplacian $L$ of $G$};
+
+  \node[process, below=of lap] (spec) {3) Spectral embedding $F$\\ first $d$ nontrivial eigenvectors of $L$};
+
+  \node[process, below=of spec] (nn) {4) Train NN $f_\theta:\R^d\to\R^s$;\\ stack outputs $\hat F\in\R^{n\times d}$\\ (start with MLP; later GNN)};
+
+  \node[process, below=of nn] (loss) {5) Choose $\tilde L\in\{L,L_{\mathrm{sym}},L_{\mathrm{rw}}\}$ and define\\[2pt]
+    $\displaystyle \mathcal{L}_{\mathrm{Sob}}(\theta)=\|\tilde L(\hat F-F)\|_{\Frob}^2
+    =\operatorname{tr}\!\big((\hat F-F)^\T \tilde L^\T \tilde L(\hat F-F)\big)$};
+
+  \node[process, below=of loss] (opt) {6) Optimize $\mathcal{L}_{\mathrm{Sob}}(\theta)$\\ (SGD / Adam)};
+
+  \node[process, below=of opt] (eval) {7) Evaluate embeddings;\\ compare to typical losses\\ (MSE, cross-entropy)};
+
+  \node[startstop, below=of eval] (end) {End};
+
+  % Side note for Laplacian variants
+  \node[note, right=18mm of loss] (lapvars) {$L_{\mathrm{sym}}=D^{-1/2}LD^{-1/2}$\\ $L_{\mathrm{rw}}=D^{-1}L$};
+
+  % Arrows
+  \draw[line, ->] (goal) -- (data);
+  \draw[line, ->] (data) -- (graph);
+  \draw[line, ->] (graph) -- (lap);
+  \draw[line, ->] (lap) -- (spec);
+  \draw[line, ->] (spec) -- (nn);
+  \draw[line, ->] (nn) -- (loss);
+  \draw[line, ->] (loss) -- (opt);
+  \draw[line, ->] (opt) -- (eval);
+  \draw[line, ->] (eval) -- (end);
+
+  % Connector to side note
+  \draw[line, -{Latex[length=2mm]}] (loss.east) -- ++(7mm,0) |- (lapvars.west);
+\end{tikzpicture}
+
+     
+
+
+
+
+
+\end{document}

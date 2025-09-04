@@ -1,0 +1,204 @@
+\documentclass[12pt]{article}
+\usepackage{amsmath, amssymb, amsthm, mathtools}
+\usepackage{geometry}
+\geometry{margin=1in}
+\usepackage{microtype}
+
+\title{Project Notes: Geometry-Aware Embeddings with Sobolev Loss}
+\author{Your Name}
+\date{\today}
+
+% ---- handy macros ----
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\1}{\mathbf{1}}
+\newcommand{\T}{\mathsf{T}}
+\newcommand{\Frob}{\mathrm{F}}
+\newcommand{\norm}[1]{\left\lVert #1 \right\rVert}
+\newcommand{\ip}[2]{\left\langle #1, #2 \right\rangle}
+\newcommand{\tr}{\mathrm{tr}}
+
+\begin{document}
+\maketitle
+
+\section*{0. Goal and Big Picture}
+We want to learn low-dimensional \emph{embeddings} that respect the important geometry of data living near a manifold. 
+Given $n$ samples $\{x_i\}_{i=1}^n \subset \R^D$, we:
+\begin{itemize}
+  \item build a graph that discretizes the manifold geometry (weights $W$, degree $D$, Laplacian $L$),
+  \item compute a \emph{spectral embedding} $F \in \R^{n \times d}$ (first $d$ nontrivial Laplacian eigenvectors),
+  \item train a neural map $\hat f_\theta:\R^D \to \R^d$ (MLP first, later GNN) whose stacked outputs form $\hat F\in\R^{n\times d}$,
+  \item optimize a \textbf{Sobolev loss} so that $\hat F$ matches $F$ \emph{and} inherits its smooth, geometry-aware variation.
+\end{itemize}
+This is \textbf{embedding learning} (not segmentation).
+
+\section*{1. Graph, Laplacian, and Discrete Geometry}
+\paragraph{Weights.} Build a $k$-NN graph (symmetric) with heat-kernel weights
+\[
+W_{ij}=
+\begin{cases}
+\exp(-\|x_i-x_j\|^2/\sigma^2), & j\in \mathcal{N}_k(i) \text{ or } i\in \mathcal{N}_k(j),\\
+0, & \text{otherwise.}
+\end{cases}
+\]
+Choose $\sigma$ e.g.\ as the median of neighbor distances (per-sample or global).\medskip
+
+\paragraph{Degree and Laplacians.} Let $D=\mathrm{diag}(d_i)$ with $d_i=\sum_j W_{ij}$. Common Laplacians:
+\[
+L = D-W \quad\text{(unnormalized)},\qquad
+L_{\mathrm{sym}} = I - D^{-1/2} W D^{-1/2},\qquad
+L_{\mathrm{rw}} = I - D^{-1}W.
+\]
+$L_{\mathrm{sym}}$ is often numerically nicer; $L$ aligns with the classical generalized eigenproblem below.
+
+\paragraph{Dirichlet energy.} For a vector signal $g\in\R^n$ on nodes,
+\[
+\mathcal{E}(g) \;=\; \frac12\sum_{i,j} W_{ij}\,(g_i-g_j)^2 \;=\; g^\T L g.
+\]
+For a matrix signal $G\in\R^{n\times d}$ (columns $g^{(1)},\dots,g^{(d)}$), 
+\[
+\mathcal{E}(G)=\tr(G^\T L G) \;=\; \sum_{\ell=1}^d \mathcal{E}\big(g^{(\ell)}\big).
+\]
+This is the discrete version of $\int \|\nabla_{\mathcal{M}} g\|^2$ and encodes \textbf{smoothness on the manifold}.
+
+\section*{2. Laplacian Eigenmaps: where the target $F$ comes from}
+\paragraph{Objective.} The spectral embedding $F=[f^{(1)}\;\cdots\; f^{(d)}]\in\R^{n\times d}$ solves
+\[
+\min_{F\in\R^{n\times d}} \quad \tr(F^\T L F)
+\quad\text{s.t.}\quad F^\T D F = I,\;\; F^\T D \1 = 0.
+\]
+The $D$-orthogonality prevents trivial collapse ($F\equiv 0$) and removes the constant mode.
+
+\paragraph{Generalized eigenproblem.} The Lagrangian yields the stationarity condition
+\[
+L f^{(\ell)} \;=\; \lambda_\ell\, D f^{(\ell)} \qquad (\ell=1,\dots,d),
+\]
+so $f^{(\ell)}$ are the $d$ nontrivial generalized eigenvectors for the smallest eigenvalues.
+\emph{Important:} $F$ is unique only up to an orthogonal transform in $\R^d$ and per-column sign flips.
+
+\paragraph{Equivalent normalized form.} Using $L_{\mathrm{sym}}$, if we define $u^{(\ell)}=D^{1/2} f^{(\ell)}$, then
+\[
+L_{\mathrm{sym}}\, u^{(\ell)} \;=\; \lambda_\ell\, u^{(\ell)}, 
+\quad\text{with}\quad U=[u^{(1)}\!\cdots u^{(d)}],\; U^\T U=I.
+\]
+
+\section*{3. The learning model and losses}
+\paragraph{Model.} An MLP $\hat f_\theta:\R^D\!\to\!\R^d$ produces $\hat y_i=\hat f_\theta(x_i)$; stacking gives $\hat F\in\R^{n\times d}$.
+
+\paragraph{Pointwise loss.} 
+\[
+\mathcal{L}_{L^2}(\theta)\;=\; \sum_{i=1}^n \|\hat y_i - y_i\|^2 \;=\; \|\hat F - F\|_\Frob^2,
+\]
+after an alignment step (next subsection) to resolve the orthogonal ambiguity of $F$.
+
+\paragraph{Sobolev (derivative-matching) loss.}
+Pick a Laplacian $\tilde L\in\{L,L_{\mathrm{sym}},L_{\mathrm{rw}}\}$ and define
+\[
+\mathcal{L}_{\mathrm{Sob}}(\theta) \;=\; \| \tilde L (\hat F - F)\|_\Frob^2
+\;=\; \tr\!\left( (\hat F - F)^\T \tilde L^\T \tilde L \,(\hat F - F)\right).
+\]
+Intuition: $\tilde L G$ measures \emph{how $G$ varies across neighbors}. Matching $\tilde L\hat F$ to $\tilde L F$ enforces that \emph{local variations} (discrete gradients/Laplacians) agree, hence smoothness and spectral structure are preserved.
+
+\paragraph{Combined objective.}
+\[
+\mathcal{J}(\theta) \;=\; \|\hat F R^\star - F\|_\Frob^2 \;+\; \lambda\, \| \tilde L (\hat F R^\star - F)\|_\Frob^2,
+\]
+where $R^\star\!\in\!O(d)$ is the optimal orthogonal alignment (Procrustes) computed below. Using $R^\star$ is important because eigen-embeddings are only defined up to rotation/reflection.
+
+\paragraph{Closed-form gradient w.r.t.\ $\hat F$.} 
+\[
+\frac{\partial}{\partial \hat F}\, \|\hat F R - F\|_\Frob^2 = 2(\hat F R - F)R^\T,
+\]
+\[
+\frac{\partial}{\partial \hat F}\, \|\tilde L(\hat F R - F)\|_\Frob^2 
+= 2\,\tilde L^\T \tilde L (\hat F R - F) R^\T.
+\]
+If $\tilde L$ is symmetric (e.g.\ $L$ or $L_{\mathrm{sym}}$), then $\tilde L^\T\tilde L = \tilde L^2$.
+
+\section*{4. Aligning embeddings: orthogonal Procrustes}
+Because $F$ is only defined up to $R\in O(d)$ and per-column sign, align each epoch (or every few steps):
+\[
+R^\star \;=\; \arg\min_{R\in O(d)} \|\hat F R - F\|_\Frob^2.
+\]
+Let $M=\hat F^\T F = U \Sigma V^\T$ (SVD). Then $R^\star = U V^\T$. 
+(If you use the $D$-inner product, use $M=\hat F^\T D F$ instead.)
+
+\section*{5. Swiss Roll: concrete, end-to-end}
+\paragraph{Sampling.} Draw $(u,v)$ uniformly, set $x(u,v)=(u\cos u,\; v,\; u\sin u)$ with $u\in[1,9],\, v\in[0,20]$. Add small Gaussian noise if desired.
+
+\paragraph{Graph construction.} Build a symmetric $k$-NN graph, weights via heat kernel with $\sigma$ chosen as the median neighbor distance (or per-node local scale).
+
+\paragraph{Spectral embedding.} Solve $L f^{(\ell)}=\lambda_\ell D f^{(\ell)}$ and take $F=[f^{(1)}\, f^{(2)}]$ (skip the trivial constant eigenvector). Normalize columns to satisfy $F^\T D F=I$.
+
+\paragraph{Train MLP.} 
+\begin{itemize}
+  \item Input: $(x,y,z)\in\R^3$. Output: $\hat y\in\R^2$.
+  \item Objective: $\mathcal{J}(\theta)$ above with $\tilde L=L$ or $L_{\mathrm{sym}}$.
+  \item Compute $\tilde L(\hat F R^\star - F)$ efficiently using sparse \texttt{(n$\times$n)} matrix--\texttt{(n$\times$d)} product.
+\end{itemize}
+
+\paragraph{What the Sobolev term is doing locally.} For node $i$,
+\[
+\big(\tilde L \hat F\big)_i \;=\; \sum_{j} \tilde W_{ij}\,\big(\hat y_i - \hat y_j\big),
+\]
+so the Sobolev term penalizes discrepancies between these neighbor-difference aggregates for $\hat F$ versus $F$. 
+This preserves \textbf{neighborhoods, smoothness, and global (spectral) structure}.
+
+\section*{6. Practical training details (that save time)}
+\paragraph{Mini-batching.} $\tilde L$ couples all nodes, so full-batch is simplest. If $n$ is large, use:
+\begin{itemize}
+  \item \emph{Anchor mini-batches}: preselect a subset of anchor nodes and restrict loss to their $k$-hop neighborhoods.
+  \item \emph{Nyström/landmark} approximations for $F$ and for applying $\tilde L$.
+\end{itemize}
+
+\paragraph{Which Laplacian to use in the Sobolev term?} $L_{\mathrm{sym}}$ is scale-invariant and well-conditioned; $L$ matches the generalized eigenproblem used for LE. Either works if used consistently.
+
+\paragraph{Hyperparameters.} 
+$k\in[8,20]$, $\lambda$ in a log-grid (e.g.\ $\{10^{-3},10^{-2},10^{-1},1\}$), hidden width $64$--$256$, 2--4 layers, ReLU/SiLU, Adam.
+
+\paragraph{Sign flips and multiplicities.} Columns of $F$ may flip sign; Procrustes resolves this. If eigenvalues have small gaps, columns may \emph{rotate} within subspaces; Procrustes also fixes that.
+
+\section*{7. Evaluation metrics (with formulas)}
+\paragraph{Visualization.} Plot $(\hat y_i)$ for Swiss roll; color by $u$ to see the unrolling.
+
+\paragraph{$k$-NN overlap.} For each $i$, let $N_k(i)$ be $k$-NN in input space and $\hat N_k(i)$ in embedding. Define
+\[
+\mathrm{NN\_overlap} \;=\; \frac{1}{nk}\sum_{i=1}^n \big|\, N_k(i)\cap \hat N_k(i)\,\big|.
+\]
+
+\paragraph{Procrustes MSE.} After $R^\star$,
+\[
+\mathrm{MSE}_{\mathrm{proc}} \;=\; \frac{1}{n}\|\hat F R^\star - F\|_\Frob^2.
+\]
+
+\paragraph{Spectral fidelity.} Compare Rayleigh quotients or spectra: for each column $g$,
+\[
+\mathrm{RQ}(g) \;=\; \frac{g^\T L g}{g^\T D g}.
+\]
+Small deviation of $\mathrm{RQ}(\hat f^{(\ell)})$ from $\lambda_\ell$ indicates spectral agreement.
+
+\paragraph{Smoothness (Dirichlet energy).} Report $\tr(\hat F^\T L \hat F)$ vs.\ $\tr(F^\T L F)$.
+
+\section*{8. From MLPs to point clouds and GNNs}
+\paragraph{Point-cloud extension.} For ModelNet40/FAUST, build $k$-NN on point coordinates (optionally augmented with normals). Compute $F$ as before and train the \emph{same} loss.
+
+\paragraph{Swap in a GNN.} Replace MLP with a graph network that consumes $(W,X)$ and outputs $\hat F$; keep the \emph{same} loss. The Sobolev term remains $\|\tilde L(\hat F R^\star - F)\|_\Frob^2$.
+
+\section*{9. Optional: Unsupervised variant (if you want a stretch goal)}
+Instead of supervising by $F$, minimize a penalized objective
+\[
+\min_{\hat F} \;\; \underbrace{\tr(\hat F^\T L \hat F)}_{\text{smoothness}} 
+\;+\; \mu \cdot \underbrace{\sum_{i<j} w_{ij} \big( \|\hat y_i-\hat y_j\| - d_{ij}\big)^2}_{\text{preserve chosen distances}},
+\quad \text{s.t.}\;\; \hat F^\T D \hat F = I,\; \hat F^\T D \1=0,
+\]
+with $d_{ij}$ geodesic/graph distances (or a subset of them). This recovers a spectral-like embedding while training a parametric model. More work, not needed for the core class project.
+
+\section*{10. Minimal experiment checklist}
+\begin{enumerate}
+  \item Swiss roll $\to$ build $W,D,L$; compute $F$ (2D).
+  \item Train MLP with $\mathcal{L}_{L^2}$ only; record metrics/plots.
+  \item Add Sobolev term; sweep $\lambda$; compare metrics/plots.
+  \item Repeat on S-curve or torus for robustness.
+  \item (Extension) ModelNet40 subset; same pipeline; optionally swap in a GNN.
+\end{enumerate}
+
+\end{document}
